@@ -1,0 +1,47 @@
+# Cluster ScyllaDB de 3 nœuds + un conteneur client Python.
+# Les nœuds démarrent l'un après l'autre : chacun attend que le précédent soit prêt.
+name: scylla-demo
+
+x-scylla: &scylla
+  image: scylladb/scylla
+  command: --smp 1 --memory 750M --overprovisioned 1 --reactor-backend=epoll
+  networks: [scylla-net]
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "cqlsh -e 'SELECT now() FROM system.local' > /dev/null 2>&1"]
+    interval: 15s
+    timeout: 10s
+    retries: 30
+    start_period: 40s
+
+services:
+  scylla-node1:
+    <<: *scylla
+    container_name: scylla-node1
+    volumes: ["./cql:/cql:ro"]
+
+  scylla-node2:
+    <<: *scylla
+    container_name: scylla-node2
+    command: --seeds=scylla-node1 --smp 1 --memory 750M --overprovisioned 1 --reactor-backend=epoll
+    depends_on:
+      scylla-node1: { condition: service_healthy }
+
+  scylla-node3:
+    <<: *scylla
+    container_name: scylla-node3
+    command: --seeds=scylla-node1 --smp 1 --memory 750M --overprovisioned 1 --reactor-backend=epoll
+    depends_on:
+      scylla-node2: { condition: service_healthy }
+
+  client:
+    build: ./client
+    container_name: scylla-client
+    command: sleep infinity
+    networks: [scylla-net]
+    volumes: ["./client:/app:ro"]
+    depends_on:
+      scylla-node3: { condition: service_healthy }
+
+networks:
+  scylla-net:
